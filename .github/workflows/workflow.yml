@@ -1,0 +1,71 @@
+name: Produce video
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Job id from Base44"
+        required: true
+      script:
+        description: "Voice-over script (English)"
+        required: true
+      media_query:
+        description: "Stock footage keywords (English)"
+        required: false
+        default: "nature"
+      voice:
+        description: "TTS voice"
+        required: false
+        default: "en-US-ChristopherNeural"
+
+permissions:
+  contents: write
+
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core
+          fc-cache -f
+          pip install -r requirements.txt
+
+      - name: Produce video
+        env:
+          SCRIPT: ${{ inputs.script }}
+          MEDIA_QUERY: ${{ inputs.media_query }}
+          VOICE: ${{ inputs.voice }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+        run: python produce.py
+
+      - name: Publish video
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          TAG="job-$(echo "$JOB_ID" | tr -cd 'A-Za-z0-9_-')"
+          gh release create "$TAG" out/video.mp4 --title "$TAG" --notes "auto" --repo "$GITHUB_REPOSITORY"
+          echo "url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/video.mp4" >> "$GITHUB_OUTPUT"
+
+      - name: Notify Base44
+        if: always()
+        env:
+          CALLBACK_URL: ${{ secrets.CALLBACK_URL }}
+          JOB_ID: ${{ inputs.job_id }}
+          STATUS: ${{ job.status }}
+          VIDEO_URL: ${{ steps.publish.outputs.url }}
+        run: |
+          if [ -n "$CALLBACK_URL" ]; then
+            curl -sS -X POST "$CALLBACK_URL" -H "Content-Type: application/json" \
+              -d "$(jq -n --arg id "$JOB_ID" --arg st "$STATUS" --arg url "$VIDEO_URL" '{job_id:$id,status:$st,video_url:$url}')"
+          fi
