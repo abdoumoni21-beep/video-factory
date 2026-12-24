@@ -1,0 +1,29 @@
+name: Update trends
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: write
+
+concurrency: trends
+
+jobs:
+  trends:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -U yt-dlp
+      - run: python trends.py
+      - name: Save data
+        run: |
+          git config user.name "trends-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add data/trends.json
+          git diff --cached --quiet || (git commit -m "update trends" && git pull --rebase && git push)
